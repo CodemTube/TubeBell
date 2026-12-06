@@ -10,13 +10,13 @@
 👉 **Use it now: [@TubeBellBot](https://t.me/TubeBellBot)**. Free, no sign-up, nothing to install.
 
 1. Open the bot and press **Start**.
-2. Send a channel: `@MrBeast`, a channel link, or any video link from that channel.
+2. Send a channel: its name like `@CodemTube`, a channel link, or any video link from that channel.
 3. Get an alert with the thumbnail as soon as the channel posts.
 
 ## Features
 
 - ⚡ **Instant**: YouTube pushes new uploads to the bot (WebSub), so there's no waiting for the next check
-- 🔗 **Any link works**: `@handle`, channel URL, `/c/` and `/user/` URLs, channel ID, or a video / Short link
+- 🔗 **Any link works**: channel name like `@CodemTube`, channel URL, `/c/` and `/user/` URLs, channel ID, or a video / Short link
 - 🩳 **Shorts aware**: Shorts are labelled and can be switched off in /settings
 - 👥 **Works in groups**: add the bot to a group to share alerts with a team
 - 🌐 **English and Uzbek**, picked from your Telegram language
@@ -28,7 +28,7 @@
 
 ```mermaid
 flowchart LR
-    U[Telegram user] -- "/start, @handle, /list" --> W
+    U[Telegram user] -- "/start, @CodemTube, /list" --> W
     subgraph CF[Cloudflare Worker]
       W[Webhook handler]
       P[WebSub endpoint]
