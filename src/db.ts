@@ -1,0 +1,94 @@
+import type { Channel, FeedEntry, Lang, User } from "./types";
+import { now } from "./util";
+
+export async function getUser(db: D1Database, chatId: number): Promise<User | null> {
+  return db.prepare("SELECT * FROM users WHERE chat_id = ?").bind(chatId).first<User>();
+}
+
+export async function ensureUser(db: D1Database, chatId: number, lang: Lang): Promise<User> {
+  await db
+    .prepare("INSERT OR IGNORE INTO users (chat_id, lang, include_shorts, created_at) VALUES (?, ?, 1, ?)")
+    .bind(chatId, lang, now())
+    .run();
+  return (await getUser(db, chatId))!;
+}
+
+export async function setUserLang(db: D1Database, chatId: number, lang: Lang) {
+  await db.prepare("UPDATE users SET lang = ? WHERE chat_id = ?").bind(lang, chatId).run();
+}
+
+export async function setUserShorts(db: D1Database, chatId: number, on: boolean) {
+  await db.prepare("UPDATE users SET include_shorts = ? WHERE chat_id = ?").bind(on ? 1 : 0, chatId).run();
+}
+
+/** Forget a chat completely (blocked the bot, left the group…). */
+export async function deleteUser(db: D1Database, chatId: number) {
+  await db.batch([
+    db.prepare("DELETE FROM subscriptions WHERE chat_id = ?").bind(chatId),
+    db.prepare("DELETE FROM outbox WHERE chat_id = ?").bind(chatId),
+    db.prepare("DELETE FROM users WHERE chat_id = ?").bind(chatId),
+  ]);
+}
+
+export async function getChannel(db: D1Database, channelId: string): Promise<Channel | null> {
+  return db.prepare("SELECT * FROM channels WHERE channel_id = ?").bind(channelId).first<Channel>();
+}
+
+/** Store a new channel together with the videos it already has, so those are never announced. */
+export async function insertChannel(db: D1Database, channelId: string, title: string, existing: FeedEntry[]) {
+  const t = now();
+  await db.batch([
+    db.prepare("INSERT OR IGNORE INTO channels (channel_id, title, created_at) VALUES (?, ?, ?)").bind(channelId, title, t),
+    ...existing.map((e) =>
+      db
+        .prepare("INSERT OR IGNORE INTO videos (video_id, channel_id, title, published, seen_at, notified) VALUES (?, ?, ?, ?, ?, 0)")
+        .bind(e.videoId, channelId, e.title, e.published, t),
+    ),
+  ]);
+}
+
+export async function userChannels(db: D1Database, chatId: number): Promise<Channel[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT c.* FROM subscriptions s JOIN channels c ON c.channel_id = s.channel_id
+       WHERE s.chat_id = ? ORDER BY s.created_at, c.title`,
+    )
+    .bind(chatId)
+    .all<Channel>();
+  return results;
+}
+
+export async function countUserChannels(db: D1Database, chatId: number): Promise<number> {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM subscriptions WHERE chat_id = ?").bind(chatId).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/** Returns true when the subscription is new. */
+export async function subscribe(db: D1Database, chatId: number, channelId: string): Promise<boolean> {
+  const res = await db
+    .prepare("INSERT OR IGNORE INTO subscriptions (chat_id, channel_id, created_at) VALUES (?, ?, ?)")
+    .bind(chatId, channelId, now())
+    .run();
+  return res.meta.changes === 1;
+}
+
+export async function unsubscribe(db: D1Database, chatId: number, channelId: string) {
+  await db.prepare("DELETE FROM subscriptions WHERE chat_id = ? AND channel_id = ?").bind(chatId, channelId).run();
+}
+
+export async function hasSubscribers(db: D1Database, channelId: string): Promise<boolean> {
+  const row = await db.prepare("SELECT 1 AS x FROM subscriptions WHERE channel_id = ? LIMIT 1").bind(channelId).first();
+  return row !== null;
+}
+
+export async function getMeta(db: D1Database, key: string): Promise<string | null> {
+  const row = await db.prepare("SELECT value FROM meta WHERE key = ?").bind(key).first<{ value: string }>();
+  return row?.value ?? null;
+}
+
+export async function setMeta(db: D1Database, key: string, value: string) {
+  await db
+    .prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(key, value)
+    .run();
+}
