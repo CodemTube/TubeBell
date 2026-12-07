@@ -1,7 +1,8 @@
+import { health } from "./admin";
 import { handleUpdate } from "./bot";
 import { SUBREQUEST_BUDGET } from "./config";
 import { runCron } from "./cron";
-import { setMeta } from "./db";
+import { recordError, setMeta } from "./db";
 import { tg, type TgUpdate } from "./telegram";
 import { commands } from "./texts";
 import type { Env } from "./types";
@@ -41,7 +42,7 @@ export default {
       try {
         await handleUpdate(env, new Net(SUBREQUEST_BUDGET), update);
       } catch (err) {
-        console.error("update failed", update.update_id, err); // still 200, so Telegram does not resend forever
+        await recordError(env.DB, "update", err); // still 200, so Telegram does not resend forever
       }
       return new Response("ok");
     }
@@ -53,6 +54,11 @@ export default {
     }
 
     if (url.pathname === "/setup" && request.method === "POST") return setup(env, request);
+
+    if (url.pathname === "/health") {
+      const status = await health(env);
+      return Response.json(status, { status: status.ok ? 200 : 503 });
+    }
 
     if (url.pathname === "/") {
       return new Response("TubeBell is running. Open https://t.me/TubeBellBot\nSource: https://github.com/CodemTube/tubebell\n");

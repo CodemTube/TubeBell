@@ -3,7 +3,7 @@
  * (YouTube, the WebSub hub and Telegram) behind fetch().
  */
 import Database from "better-sqlite3";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/types";
@@ -41,7 +41,10 @@ class Stmt {
 export class FakeD1 {
   db = new Database(":memory:");
   constructor() {
-    this.db.exec(readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8"));
+    const dir = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+      this.db.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
   }
   prepare(sql: string) {
     return new Stmt(this.db, sql);
@@ -98,6 +101,8 @@ export class FakeNet {
   /** video id -> channel page URL returned by oEmbed */
   oembed = new Map<string, string>();
   shorts = new Set<string>();
+  /** channelId -> YouTube Data API subscriptions response */
+  subscriptions = new Map<string, { status: number; body: unknown }>();
   /** Telegram responses by method, consumed in order; default is ok */
   tgReplies = new Map<string, Record<string, unknown>[]>();
   requests = 0;
@@ -116,6 +121,10 @@ export class FakeNet {
     if (url.hostname === "pubsubhubbub.appspot.com") {
       this.hub.push(new URLSearchParams(String(body)));
       return new Response("", { status: 202 });
+    }
+    if (url.hostname === "www.googleapis.com") {
+      const r = this.subscriptions.get(url.searchParams.get("channelId")!);
+      return r ? Response.json(r.body, { status: r.status }) : Response.json({ error: { errors: [{ reason: "subscriberNotFound" }] } }, { status: 404 });
     }
     if (url.pathname === "/feeds/videos.xml") {
       const xml = this.feeds.get(url.searchParams.get("channel_id")!);
@@ -148,11 +157,11 @@ export function channelPage(channelId: string) {
   return `<html><head><link rel="canonical" href="https://www.youtube.com/channel/${channelId}"></head><body>"externalId":"${channelId}"</body></html>`;
 }
 
-export function setup() {
+export function setup(extraEnv: Partial<Env> = {}) {
   const d1 = new FakeD1();
   const net = new FakeNet();
   vi.stubGlobal("fetch", vi.fn(net.handler));
-  const env = { DB: d1 as unknown as D1Database, TELEGRAM_BOT_TOKEN: TOKEN } satisfies Env;
+  const env: Env = { DB: d1 as unknown as D1Database, TELEGRAM_BOT_TOKEN: TOKEN, ...extraEnv };
   d1.db.prepare("INSERT INTO meta (key, value) VALUES ('origin', ?)").run(ORIGIN);
 
   const pending: Promise<unknown>[] = [];

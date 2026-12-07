@@ -31,6 +31,8 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      ADMIN_CHAT_ID: ${{ secrets.ADMIN_CHAT_ID }}
+      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
     steps:
       - name: Check secrets
         id: secrets
@@ -75,6 +77,18 @@ jobs:
       - name: Upload the bot token
         if: steps.secrets.outputs.ready == 'true'
         run: printf '%s' "$TELEGRAM_BOT_TOKEN" | npx wrangler secret put TELEGRAM_BOT_TOKEN
+
+      - name: Upload optional secrets (admin chat, YouTube API key)
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          for name in ADMIN_CHAT_ID YOUTUBE_API_KEY; do
+            value="${!name}"
+            if [ -n "$value" ]; then
+              printf '%s' "$value" | npx wrangler secret put "$name"
+            else
+              echo "$name not set: that feature stays off"
+            fi
+          done
 
       - name: Connect the Telegram webhook
         if: steps.secrets.outputs.ready == 'true'

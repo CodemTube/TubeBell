@@ -2,17 +2,33 @@
  * New-video detection and alert delivery.
  *
  * A video becomes an alert at most once: inserting it into `videos` is the dedupe step, then one
- * `outbox` row per subscriber is queued and sent. Sending is retried and survives budget limits.
+ * `outbox` row per matching subscriber is queued and sent. Sending is retried and survives budget limits.
+ * "Remind me later" reuses the same queue with kind = 'reminder' and a future send time.
  */
 import { CLOCK_SLACK, MAX_VIDEO_AGE, OUTBOX_BATCH, OUTBOX_MAX_ATTEMPTS } from "./config";
-import { deleteUser, getChannel } from "./db";
-import { isGone, tg, type TgResult } from "./telegram";
+import { deleteUser, getChannel, incStat } from "./db";
+import { isGone, tg, type Markup, type TgResult } from "./telegram";
 import { t } from "./texts";
 import type { Env, FeedEntry, Lang } from "./types";
 import { escapeHtml, now, type Net } from "./util";
-import { isShort, thumbnailUrl, videoUrl } from "./youtube";
+import { isShort, listenUrl, thumbnailUrl, videoUrl } from "./youtube";
 
 export type VideoOutcome = "queued" | "seen" | "ignored";
+
+/** Keywords are stored as a comma-separated list; an empty list matches everything. */
+export function parseKeywords(stored: string): string[] {
+  return stored
+    .split(",")
+    .map((k) => k.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function matchesKeywords(title: string, stored: string): boolean {
+  const words = parseKeywords(stored);
+  if (words.length === 0) return true;
+  const lower = title.toLowerCase();
+  return words.some((w) => lower.includes(w));
+}
 
 /** Record a video from a push notification or the RSS feed, and queue alerts if it is a fresh upload. */
 export async function handleVideo(env: Env, net: Net, entry: FeedEntry): Promise<VideoOutcome> {
@@ -37,15 +53,25 @@ export async function handleVideo(env: Env, net: Net, entry: FeedEntry): Promise
       console.warn("shorts check failed", entry.videoId, err);
     }
   }
+  await env.DB.prepare("UPDATE videos SET is_short = ? WHERE video_id = ?").bind(short ? 1 : 0, entry.videoId).run();
 
-  await env.DB.batch([
-    env.DB.prepare("UPDATE videos SET is_short = ? WHERE video_id = ?").bind(short ? 1 : 0, entry.videoId),
-    env.DB.prepare(
-      `INSERT OR IGNORE INTO outbox (chat_id, video_id, created_at)
-       SELECT s.chat_id, ?, ? FROM subscriptions s JOIN users u ON u.chat_id = s.chat_id
-       WHERE s.channel_id = ? AND (? = 0 OR u.include_shorts = 1)`,
-    ).bind(entry.videoId, t0, entry.channelId, short ? 1 : 0),
-  ]);
+  const { results } = await env.DB.prepare(
+    `SELECT s.chat_id, u.include_shorts, u.keywords FROM subscriptions s
+     JOIN users u ON u.chat_id = s.chat_id WHERE s.channel_id = ?`,
+  )
+    .bind(entry.channelId)
+    .all<{ chat_id: number; include_shorts: number; keywords: string }>();
+  const targets = results.filter((r) => (!short || r.include_shorts === 1) && matchesKeywords(entry.title, r.keywords));
+
+  for (let i = 0; i < targets.length; i += 50) {
+    await env.DB.batch(
+      targets
+        .slice(i, i + 50)
+        .map((r) =>
+          env.DB.prepare("INSERT OR IGNORE INTO outbox (chat_id, video_id, created_at) VALUES (?, ?, ?)").bind(r.chat_id, entry.videoId, t0),
+        ),
+    );
+  }
   return "queued";
 }
 
@@ -53,6 +79,7 @@ interface OutboxRow {
   id: number;
   chat_id: number;
   attempts: number;
+  kind: "alert" | "reminder";
   video_id: string;
   title: string;
   is_short: number | null;
@@ -68,16 +95,49 @@ function classify(r: TgResult): SendOutcome {
   return { kind: "retry", after: r.parameters?.retry_after ?? 60 };
 }
 
-export function alertContent(row: Pick<OutboxRow, "video_id" | "title" | "is_short" | "channel_title" | "lang">) {
+/**
+ * Buttons under an alert. `state` lets callbacks redraw it: the reminder picker, or "muted" with an undo button.
+ * Callback data stays well under Telegram's 64-byte limit.
+ */
+export function alertMarkup(lang: Lang, videoId: string, short: boolean, state: "normal" | "picker" | "muted" | "reminder" = "normal"): Markup {
+  const tx = t(lang);
+  const url = videoUrl(videoId, short);
+  const links = short ? [{ text: tx.watch, url }] : [{ text: tx.watch, url }, { text: tx.listen, url: listenUrl(videoId) }];
+  if (state === "reminder") return { inline_keyboard: [links] };
+  if (state === "picker") {
+    return {
+      inline_keyboard: [
+        links,
+        [
+          { text: tx.in1h, callback_data: `rd:${videoId}:1` },
+          { text: tx.in3h, callback_data: `rd:${videoId}:3` },
+          { text: tx.tomorrow, callback_data: `rd:${videoId}:24` },
+        ],
+        [{ text: tx.back, callback_data: `bk:${videoId}` }],
+      ],
+    };
+  }
+  return {
+    inline_keyboard: [
+      links,
+      [
+        { text: tx.later, callback_data: `rl:${videoId}` },
+        state === "muted" ? { text: tx.unmute, callback_data: `um:${videoId}` } : { text: tx.mute, callback_data: `mu:${videoId}` },
+      ],
+    ],
+  };
+}
+
+export function alertContent(row: Pick<OutboxRow, "video_id" | "title" | "is_short" | "channel_title" | "lang"> & { kind?: OutboxRow["kind"] }) {
   const tx = t(row.lang);
   const short = row.is_short === 1;
   const url = videoUrl(row.video_id, short);
   const channel = escapeHtml(row.channel_title);
-  const head = short ? tx.newShort(channel) : tx.newVideo(channel);
+  const head = row.kind === "reminder" ? tx.reminderHead(channel) : short ? tx.newShort(channel) : tx.newVideo(channel);
   return {
     url,
     caption: `${head}\n\n<a href="${url}">${escapeHtml(row.title)}</a>`,
-    markup: { inline_keyboard: [[{ text: tx.watch, url }]] },
+    markup: alertMarkup(row.lang, row.video_id, short, row.kind === "reminder" ? "reminder" : "normal"),
   };
 }
 
@@ -102,14 +162,14 @@ async function sendAlert(env: Env, net: Net, row: OutboxRow): Promise<SendOutcom
 
 /** Send queued alerts until the batch or the request budget runs out. Returns how many were sent. */
 export async function drainOutbox(env: Env, net: Net, limit = OUTBOX_BATCH): Promise<number> {
-  if (net.left < 1) return 0;
+  if (net.left < 2) return 0;
   const { results } = await env.DB.prepare(
-    `SELECT o.id, o.chat_id, o.attempts, v.video_id, v.title, v.is_short, c.title AS channel_title, u.lang
+    `SELECT o.id, o.chat_id, o.attempts, o.kind, v.video_id, v.title, v.is_short, c.title AS channel_title, u.lang
      FROM outbox o
      JOIN videos v ON v.video_id = o.video_id
      JOIN channels c ON c.channel_id = v.channel_id
      JOIN users u ON u.chat_id = o.chat_id
-     WHERE o.next_try <= ? ORDER BY o.id LIMIT ?`,
+     WHERE o.next_try <= ? ORDER BY o.next_try, o.id LIMIT ?`,
   )
     .bind(now(), limit)
     .all<OutboxRow>();
@@ -127,10 +187,12 @@ export async function drainOutbox(env: Env, net: Net, limit = OUTBOX_BATCH): Pro
     if (outcome.kind === "sent") {
       sent++;
       await env.DB.prepare("DELETE FROM outbox WHERE id = ?").bind(row.id).run();
+      await incStat(env.DB, row.kind === "reminder" ? "reminders_sent" : "alerts_sent");
     } else if (outcome.kind === "gone") {
       await deleteUser(env.DB, row.chat_id);
     } else if (row.attempts + 1 >= OUTBOX_MAX_ATTEMPTS) {
       await env.DB.prepare("DELETE FROM outbox WHERE id = ?").bind(row.id).run();
+      await incStat(env.DB, "alerts_dropped");
     } else {
       const wait = Math.max(outcome.after, 60 * (row.attempts + 1));
       await env.DB.prepare("UPDATE outbox SET attempts = attempts + 1, next_try = ? WHERE id = ?")

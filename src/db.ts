@@ -6,11 +6,16 @@ export async function getUser(db: D1Database, chatId: number): Promise<User | nu
 }
 
 export async function ensureUser(db: D1Database, chatId: number, lang: Lang): Promise<User> {
-  await db
+  const res = await db
     .prepare("INSERT OR IGNORE INTO users (chat_id, lang, include_shorts, created_at) VALUES (?, ?, 1, ?)")
     .bind(chatId, lang, now())
     .run();
+  if (res.meta.changes === 1) await incStat(db, "new_users");
   return (await getUser(db, chatId))!;
+}
+
+export async function setUserKeywords(db: D1Database, chatId: number, keywords: string) {
+  await db.prepare("UPDATE users SET keywords = ? WHERE chat_id = ?").bind(keywords, chatId).run();
 }
 
 export async function setUserLang(db: D1Database, chatId: number, lang: Lang) {
@@ -91,4 +96,31 @@ export async function setMeta(db: D1Database, key: string, value: string) {
     .prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .bind(key, value)
     .run();
+}
+
+// --- stats and error log ---
+
+export const today = (offsetDays = 0) => new Date(Date.now() - offsetDays * 86400_000).toISOString().slice(0, 10);
+
+export async function incStat(db: D1Database, key: string, by = 1) {
+  await db
+    .prepare("INSERT INTO daily_stats (day, key, value) VALUES (?, ?, ?) ON CONFLICT(day, key) DO UPDATE SET value = value + excluded.value")
+    .bind(today(), key, by)
+    .run();
+}
+
+export async function getStat(db: D1Database, key: string, offsetDays = 0): Promise<number> {
+  const row = await db.prepare("SELECT value FROM daily_stats WHERE day = ? AND key = ?").bind(today(offsetDays), key).first<{ value: number }>();
+  return row?.value ?? 0;
+}
+
+/** Log to the console and keep a short history for /stats and monitoring. Never throws. */
+export async function recordError(db: D1Database, place: string, err: unknown) {
+  console.error(place, err);
+  try {
+    const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    await db.prepare("INSERT INTO errors (at, place, message) VALUES (?, ?, ?)").bind(now(), place, message.slice(0, 500)).run();
+  } catch {
+    // the database itself may be the problem
+  }
 }

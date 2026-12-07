@@ -17,6 +17,9 @@
 
 - ⚡ **Instant**: YouTube pushes new uploads to the bot (WebSub), so there's no waiting for the next check
 - 🔗 **Any link works**: channel name like `@CodemTube`, channel URL, `/c/` and `/user/` URLs, channel ID, or a video / Short link
+- 📥 **Import**: `/import @you` adds all your public YouTube subscriptions at once
+- 🔎 **Keyword filter**: `/keywords python, tutorial` to only get videos about what you care about
+- 🎛 **Buttons under every alert**: ▶️ Watch · 🎧 Listen on YouTube Music · ⏰ Remind me later (1 h / 3 h / tomorrow) · 🔕 Mute channel (with undo)
 - 🩳 **Shorts aware**: Shorts are labelled and can be switched off in /settings
 - 👥 **Works in groups**: add the bot to a group to share alerts with a team
 - 🌐 **English and Uzbek**, picked from your Telegram language
@@ -64,10 +67,20 @@ You can run your own copy for free in about 10 minutes, all from the browser.
    | `TELEGRAM_BOT_TOKEN` | token from BotFather |
    | `CLOUDFLARE_API_TOKEN` | token from step 4 |
    | `CLOUDFLARE_ACCOUNT_ID` | the ID in your dashboard URL: `dash.cloudflare.com/<account-id>/…` |
+   | `ADMIN_CHAT_ID` *(optional)* | your Telegram chat ID: enables `/stats` and monitoring alerts. Send `/stats` to the bot to see it |
+   | `YOUTUBE_API_KEY` *(optional)* | a YouTube Data API v3 key from Google Cloud: enables `/import` |
 
 6. **Run** **Actions → Test and deploy → Run workflow**.
 
 The workflow creates the database, deploys the Worker, uploads the bot token and connects the Telegram webhook. Every later push to `main` redeploys automatically.
+
+## Monitoring
+
+With `ADMIN_CHAT_ID` set, the admin gets:
+
+- `/stats`: users, channels, alerts sent, queue, errors and the most followed channels
+- a Telegram message when something breaks: channels without a push subscription, delayed alerts, repeated errors, or Telegram failing to reach the webhook
+- an hourly outside check (`.github/workflows/health.yml`) that calls `/health` and alerts you if the Worker or its cron job stops
 
 ## Development
 
@@ -83,7 +96,8 @@ src/
   bot.ts        commands, adding channels, list and settings
   youtube.ts    link parsing, channel resolving, RSS/Atom parsing, Shorts check
   websub.ts     hub subscribe/unsubscribe, verification, signed notifications
-  alerts.ts     new-video detection, alert queue and delivery with retries
+  alerts.ts     new-video detection, keyword filter, alert queue, buttons, delivery with retries
+  admin.ts      /stats, /health and monitoring alerts
   cron.ts       lease renewal, backup polling, cleanup
   db.ts         D1 queries
   texts.ts      English and Uzbek messages

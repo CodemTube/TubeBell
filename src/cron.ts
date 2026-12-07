@@ -1,16 +1,18 @@
 /** Runs every minute: send queued alerts, keep push subscriptions alive, backup RSS check, cleanup. */
+import { monitor } from "./admin";
 import { drainOutbox, handleVideo } from "./alerts";
-import { POLL_INTERVAL, POLL_PER_RUN, RENEW_BEFORE, RESUBSCRIBE_COOLDOWN, VIDEO_RETENTION } from "./config";
-import { getMeta, setMeta } from "./db";
+import { POLL_INTERVAL, POLL_PER_RUN, RENEW_BEFORE, RENEW_PER_RUN, RESUBSCRIBE_COOLDOWN, VIDEO_RETENTION } from "./config";
+import { getMeta, recordError, setMeta } from "./db";
 import type { Channel, Env } from "./types";
 import { BudgetError, now, type Net } from "./util";
 import { requestSubscription } from "./websub";
 import { fetchFeed } from "./youtube";
 
-const HAS_SUBSCRIBERS = "EXISTS (SELECT 1 FROM subscriptions s WHERE s.channel_id = c.channel_id)";
+const hasSubscribers = (table: string) => `EXISTS (SELECT 1 FROM subscriptions s WHERE s.channel_id = ${table}.channel_id)`;
+const HAS_SUBSCRIBERS = hasSubscribers("c");
 
 /** (Re)subscribe channels whose push subscription is missing or about to expire. */
-export async function renewLeases(env: Env, net: Net, max = 4) {
+export async function renewLeases(env: Env, net: Net, max = RENEW_PER_RUN) {
   const t0 = now();
   const { results } = await env.DB.prepare(
     `SELECT c.channel_id FROM channels c
@@ -25,19 +27,28 @@ export async function renewLeases(env: Env, net: Net, max = 4) {
   }
 }
 
-/** Drop channels nobody tracks any more. */
+/** Grace period before a channel without followers is dropped (keeps "undo mute" working). */
+export const EMPTY_GRACE = 24 * 3600;
+
+/** Drop channels nobody has tracked for a day. */
 export async function cleanupChannels(env: Env, net: Net, max = 3) {
+  const t0 = now();
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE channels SET empty_since = ? WHERE empty_since = 0 AND NOT ${hasSubscribers("channels")}`).bind(t0),
+    env.DB.prepare(`UPDATE channels SET empty_since = 0 WHERE empty_since > 0 AND ${hasSubscribers("channels")}`),
+  ]);
   const { results } = await env.DB.prepare(
-    `SELECT c.channel_id, c.lease_expires FROM channels c WHERE NOT ${HAS_SUBSCRIBERS} LIMIT ?`,
+    `SELECT c.channel_id, c.lease_expires FROM channels c WHERE c.empty_since > 0 AND c.empty_since < ? AND NOT ${HAS_SUBSCRIBERS} LIMIT ?`,
   )
-    .bind(max)
+    .bind(t0 - EMPTY_GRACE, max)
     .all<Pick<Channel, "channel_id" | "lease_expires">>();
   for (const { channel_id, lease_expires } of results) {
-    if (lease_expires > now()) {
+    if (lease_expires > t0) {
       if (net.left < 1) return;
       await requestSubscription(env, net, channel_id, "unsubscribe");
     }
     await env.DB.batch([
+      env.DB.prepare("DELETE FROM outbox WHERE video_id IN (SELECT video_id FROM videos WHERE channel_id = ?)").bind(channel_id),
       env.DB.prepare("DELETE FROM videos WHERE channel_id = ?").bind(channel_id),
       env.DB.prepare("DELETE FROM channels WHERE channel_id = ?").bind(channel_id),
     ]);
@@ -73,6 +84,8 @@ export async function dailyCleanup(env: Env) {
   if (t0 - last < 24 * 3600) return;
   await env.DB.batch([
     env.DB.prepare("DELETE FROM videos WHERE seen_at < ?").bind(t0 - VIDEO_RETENTION),
+    env.DB.prepare("DELETE FROM errors WHERE at < ?").bind(t0 - 7 * 24 * 3600),
+    env.DB.prepare("DELETE FROM daily_stats WHERE day < ?").bind(new Date((t0 - 90 * 86400) * 1000).toISOString().slice(0, 10)),
     env.DB.prepare(
       `DELETE FROM outbox WHERE created_at < ?
        OR video_id NOT IN (SELECT video_id FROM videos) OR chat_id NOT IN (SELECT chat_id FROM users)`,
@@ -82,6 +95,7 @@ export async function dailyCleanup(env: Env) {
 }
 
 export async function runCron(env: Env, net: Net) {
+  await setMeta(env.DB, "last_cron", String(now()));
   const steps: [string, () => Promise<unknown>][] = [
     ["outbox", () => drainOutbox(env, net)],
     ["renew", () => renewLeases(env, net)],
@@ -89,12 +103,13 @@ export async function runCron(env: Env, net: Net) {
     ["poll", () => pollFeeds(env, net)],
     ["outbox2", () => drainOutbox(env, net)],
     ["daily", () => dailyCleanup(env)],
+    ["monitor", () => monitor(env, net)],
   ];
   for (const [name, step] of steps) {
     try {
       await step();
     } catch (err) {
-      if (!(err instanceof BudgetError)) console.error(`cron step ${name} failed`, err);
+      if (!(err instanceof BudgetError)) await recordError(env.DB, `cron:${name}`, err);
     }
   }
 }

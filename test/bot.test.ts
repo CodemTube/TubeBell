@@ -218,6 +218,10 @@ describe("cron", () => {
     await h.sendCallback(`rm:${CHANNEL_ID}`, 1);
     h.d1.db.prepare("UPDATE channels SET lease_expires = ?").run(NOW.getTime() / 1000 + 86400 * 5);
     h.net.clear();
+    await h.cron(); // marks the channel as empty, but keeps it for a day so "undo" still works
+    expect(h.d1.rows("SELECT COUNT(*) AS n FROM channels")).toEqual([{ n: 1 }]);
+
+    vi.setSystemTime(new Date(NOW.getTime() + 26 * 3600_000));
     await h.cron();
     expect(h.net.hub.map((p) => p.get("hub.mode"))).toEqual(["unsubscribe"]);
     expect(h.d1.rows("SELECT * FROM channels")).toEqual([]);

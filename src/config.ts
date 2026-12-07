@@ -6,6 +6,9 @@ export const SUBREQUEST_BUDGET = 45;
 /** Channels one chat can track. */
 export const MAX_CHANNELS_PER_USER = 50;
 
+/** Words in one keyword filter. */
+export const MAX_KEYWORDS = 10;
+
 /** Channel references accepted in one message. */
 export const MAX_REFS_PER_MESSAGE = 5;
 
@@ -19,6 +22,8 @@ export const CLOCK_SLACK = 10 * 60;
 export const LEASE_SECONDS = 10 * 24 * 3600;
 export const RENEW_BEFORE = 2 * 24 * 3600;
 export const RESUBSCRIBE_COOLDOWN = 3600;
+/** Channels (re)subscribed per cron run; imports rely on this to subscribe new channels. */
+export const RENEW_PER_RUN = 10;
 
 /** Backup RSS check: how often each channel is re-read, and how many per cron run. */
 export const POLL_INTERVAL = 30 * 60;
@@ -30,6 +35,12 @@ export const OUTBOX_MAX_ATTEMPTS = 5;
 
 /** How long seen videos are remembered. */
 export const VIDEO_RETENTION = 30 * 24 * 3600;
+
+/** Monitoring: how often the cron job checks health, and how often the same problem is reported. */
+export const HEALTH_CHECK_INTERVAL = 10 * 60;
+export const ADMIN_ALERT_COOLDOWN = 3 * 3600;
+/** /health reports failure when the cron job has not run for this long. */
+export const CRON_STALE_AFTER = 10 * 60;
 
 export const HUB_URL = "https://pubsubhubbub.appspot.com/subscribe";
 export const REPO_URL = "https://github.com/CodemTube/tubebell";

@@ -4,7 +4,7 @@
  */
 import { drainOutbox, handleVideo } from "./alerts";
 import { HUB_URL, LEASE_SECONDS } from "./config";
-import { getChannel, getMeta, hasSubscribers } from "./db";
+import { getChannel, getMeta, hasSubscribers, recordError } from "./db";
 import type { Env } from "./types";
 import { BudgetError, hmacSha1Hex, now, safeEqual, websubSecret, type Net } from "./util";
 import { parseFeed } from "./youtube";
@@ -81,7 +81,7 @@ export async function handleNotification(
         for (const entry of entries) queued = (await handleVideo(env, net, entry)) === "queued" || queued;
         if (queued) await drainOutbox(env, net);
       } catch (err) {
-        if (!(err instanceof BudgetError)) console.error("notification failed", channelId, err);
+        if (!(err instanceof BudgetError)) await recordError(env.DB, "websub", err);
       }
     })(),
   );

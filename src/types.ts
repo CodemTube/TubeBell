@@ -1,6 +1,10 @@
 export interface Env {
   DB: D1Database;
   TELEGRAM_BOT_TOKEN: string;
+  /** Optional: Telegram chat ID that may use /stats and receives monitoring alerts. */
+  ADMIN_CHAT_ID?: string;
+  /** Optional: YouTube Data API key, enables /import. */
+  YOUTUBE_API_KEY?: string;
 }
 
 export type Lang = "en" | "uz";
@@ -9,6 +13,7 @@ export interface User {
   chat_id: number;
   lang: Lang;
   include_shorts: number;
+  keywords: string;
   created_at: number;
 }
 

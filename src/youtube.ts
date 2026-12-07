@@ -17,6 +17,7 @@ export const feedUrl = (channelId: string) => `https://www.youtube.com/feeds/vid
 export const channelUrl = (channelId: string) => `https://www.youtube.com/channel/${channelId}`;
 export const videoUrl = (videoId: string, short: boolean) =>
   short ? `https://youtube.com/shorts/${videoId}` : `https://youtu.be/${videoId}`;
+export const listenUrl = (videoId: string) => `https://music.youtube.com/watch?v=${videoId}`;
 export const thumbnailUrl = (videoId: string) => `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 
 export type ChannelRef =
@@ -138,4 +139,50 @@ export async function isShort(net: Net, videoId: string): Promise<boolean> {
     redirect: "manual",
   });
   return res.status === 200;
+}
+
+export type SubscriptionsResult =
+  | { ok: true; channels: { channelId: string; title: string }[]; total: number }
+  | { ok: false; reason: "private" | "notFound" | "error" };
+
+/**
+ * Public subscriptions of a channel via the YouTube Data API (1 quota unit per page of 50).
+ * Only works when the channel owner has made their subscriptions public.
+ */
+export async function fetchSubscriptions(net: Net, apiKey: string, channelId: string, max: number): Promise<SubscriptionsResult> {
+  const channels: { channelId: string; title: string }[] = [];
+  let pageToken = "";
+  let total = 0;
+  for (let page = 0; page < 4 && channels.length < max; page++) {
+    const url = new URL("https://www.googleapis.com/youtube/v3/subscriptions");
+    url.searchParams.set("part", "snippet");
+    url.searchParams.set("channelId", channelId);
+    url.searchParams.set("maxResults", "50");
+    url.searchParams.set("order", "relevance");
+    url.searchParams.set("key", apiKey);
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
+
+    const res = await net.fetch(url.toString());
+    const data = (await res.json().catch(() => ({}))) as {
+      items?: { snippet?: { title?: string; resourceId?: { channelId?: string } } }[];
+      nextPageToken?: string;
+      pageInfo?: { totalResults?: number };
+      error?: { errors?: { reason?: string }[] };
+    };
+    if (!res.ok) {
+      const reason = data.error?.errors?.[0]?.reason ?? "";
+      if (reason === "subscriptionForbidden") return { ok: false, reason: "private" };
+      if (res.status === 404 || reason === "subscriberNotFound") return { ok: false, reason: "notFound" };
+      console.warn("subscriptions API", res.status, reason);
+      return { ok: false, reason: "error" };
+    }
+    total = data.pageInfo?.totalResults ?? total;
+    for (const item of data.items ?? []) {
+      const id = item.snippet?.resourceId?.channelId;
+      if (id && CHANNEL_ID_RE.test(id)) channels.push({ channelId: id, title: item.snippet?.title || id });
+    }
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
+  }
+  return { ok: true, channels: channels.slice(0, max), total: Math.max(total, channels.length) };
 }
