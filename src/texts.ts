@@ -24,6 +24,7 @@ A video link works too: I'll add the channel that posted it.
 • When the channel uploads, YouTube tells me right away and I forward it to you with the thumbnail, usually within a minute.
 • Under each alert: 🎧 listen on YouTube Music, ⏰ get a reminder later, 🔕 mute the channel.
 • You can track up to ${MAX_CHANNELS_PER_USER} channels. Add me to a group to share alerts with your team.
+• Have a Telegram channel? Make me an admin there and I'll post your new YouTube videos automatically.
 
 /import — add all your YouTube subscriptions at once
 /list — see and remove channels
@@ -84,18 +85,40 @@ Turn off: <code>/keywords off</code>`,
   keywordsSet: (list: string) => `✅ Keyword filter on: <b>${list}</b>\nTurn it off with <code>/keywords off</code>.`,
   keywordsCleared: "✅ Keyword filter is off. You'll get every new video.",
 
-  importUsage: `📥 <b>Import your YouTube subscriptions</b>
+  takeoutHowTo: `📥 <b>Import your YouTube subscriptions</b>
 
-Send /import with your own channel, for example:
-<code>/import @YourName</code>
-
-Your subscriptions must be public: on YouTube go to <b>Settings → Privacy</b> and turn off <b>Keep all my subscriptions private</b>. You can turn it back on after the import.`,
-  importUnavailable: "📥 Import isn't available yet. Add channels one by one for now.",
+Works even if your subscriptions are private:
+1. Open <a href="https://takeout.google.com/">takeout.google.com</a> and press <b>Deselect all</b>
+2. Tick <b>YouTube and YouTube Music</b>, press <b>All YouTube data included</b> and leave only <b>subscriptions</b>
+3. Press <b>Next step → Create export</b> and download the .zip when Google emails you
+4. Send that .zip to me here (the subscriptions.csv inside it works too)`,
+  importByName: "Or, if your subscriptions are public, just send <code>/import @YourName</code>.",
+  takeoutWrongFile: "📎 Send me the .zip from Google Takeout or the subscriptions.csv inside it. /import shows how to get it.",
+  takeoutTooBig: "📦 That file is too big for me (max 2 MB). In Google Takeout export only YouTube → <b>subscriptions</b>: that file is tiny. /import shows how.",
+  takeoutNotFound: "🤔 I couldn't find a subscriptions list in that file. Send the Google Takeout .zip with YouTube → <b>subscriptions</b>, or the subscriptions.csv inside it.",
+  importInChannel: "📥 Import works in a private chat with me. In a channel, add YouTube channels with /add.",
   importPrivate: "🔒 That channel's subscriptions are private. On YouTube go to <b>Settings → Privacy</b>, turn off <b>Keep all my subscriptions private</b>, then try /import again.",
   importNone: "That channel has no public subscriptions to import.",
   importDone: (added: number, already: number) =>
     `✅ Imported <b>${added}</b> channel${added === 1 ? "" : "s"}${already ? ` (${already} you already had)` : ""}. Alerts for them start within about 15 minutes. See them with /list.`,
   importLimited: (skipped: number) => `⚠️ ${skipped} more didn't fit into your ${MAX_CHANNELS_PER_USER}-channel limit.`,
+
+  notTracked: (ref: string) => `🤔 <code>${ref}</code> isn't in your list. See your channels with /list.`,
+  adminsOnly: "Only this channel's admins can change that.",
+  channelHelp: `🔔 <b>TubeBell is connected to this channel</b>
+
+I post new videos from the YouTube channels you add. Post a command here: it and my answer disappear after a minute, so readers only see the videos.
+
+<code>/add @CodemTube</code> — post this channel's new videos here
+<code>/list</code> — channels I post from
+<code>/remove @CodemTube</code> — stop posting a channel
+<code>/keywords</code>, <code>/settings</code> — filters and Shorts`,
+  channelConnected: (title: string) => `✅ I'm now an admin in <b>${title}</b>.
+
+To post your new YouTube videos there automatically, post this in the channel:
+<code>/add @YourYouTubeChannel</code>
+
+Your command and my answer are removed after a minute, so your subscribers only see the videos.`,
 };
 
 type Texts = typeof en;
@@ -123,6 +146,7 @@ Video havolasi ham bo'ladi: uni joylagan kanalni qo'shaman.
 • Kanal video joylashi bilan YouTube menga darhol xabar beradi, men uni rasmi bilan sizga yuboraman, odatda bir daqiqa ichida.
 • Har bir xabar ostida: 🎧 YouTube Music'da tinglash, ⏰ keyinroq eslatish, 🔕 kanalni o'chirish.
 • ${MAX_CHANNELS_PER_USER} tagacha kanal kuzatish mumkin. Xabarlarni jamoa bilan bo'lishish uchun meni guruhga qo'shing.
+• Telegram kanalingiz bormi? Meni u yerga admin qiling, yangi YouTube videolaringizni o'zim joylayman.
 
 /import — YouTube obunalaringizni birdaniga qo'shish
 /list — kanallarni ko'rish va o'chirish
@@ -183,18 +207,40 @@ O'chirish: <code>/keywords off</code>`,
   keywordsSet: (list) => `✅ Kalit so'z filtri yoqildi: <b>${list}</b>\nO'chirish: <code>/keywords off</code>`,
   keywordsCleared: "✅ Kalit so'z filtri o'chirildi. Hamma yangi videolar keladi.",
 
-  importUsage: `📥 <b>YouTube obunalaringizni import qilish</b>
+  takeoutHowTo: `📥 <b>YouTube obunalaringizni import qilish</b>
 
-/import buyrug'ini o'z kanalingiz bilan yuboring, masalan:
-<code>/import @SizningNomingiz</code>
-
-Obunalaringiz ochiq bo'lishi kerak: YouTube'da <b>Sozlamalar → Maxfiylik</b> bo'limida <b>Barcha obunalarimni maxfiy saqlash</b> ni o'chiring. Importdan keyin qayta yoqishingiz mumkin.`,
-  importUnavailable: "📥 Import hozircha ishlamayapti. Hozircha kanallarni bittalab qo'shing.",
+Obunalaringiz maxfiy bo'lsa ham ishlaydi:
+1. <a href="https://takeout.google.com/">takeout.google.com</a> saytini oching va hamma belgilarni olib tashlang
+2. Faqat <b>YouTube and YouTube Music</b> ni belgilang, uning ichidagi ma'lumotlar ro'yxatidan faqat <b>subscriptions</b> (obunalar) ni qoldiring
+3. Eksportni yarating; Google email yuborgach, .zip faylni yuklab oling
+4. O'sha .zip faylni shu yerga menga yuboring (ichidagi subscriptions.csv ham bo'ladi)`,
+  importByName: "Yoki obunalaringiz ochiq bo'lsa, shunchaki <code>/import @SizningNomingiz</code> yuboring.",
+  takeoutWrongFile: "📎 Google Takeout'dan olingan .zip faylni yoki uning ichidagi subscriptions.csv ni yuboring. Qanday olish: /import",
+  takeoutTooBig: "📦 Fayl juda katta (ko'pi bilan 2 MB). Google Takeout'da faqat YouTube → <b>subscriptions</b> ni eksport qiling, u juda kichik bo'ladi. Qanday qilish: /import",
+  takeoutNotFound: "🤔 Bu faylda obunalar ro'yxati topilmadi. YouTube → <b>subscriptions</b> bilan olingan Takeout .zip faylini yoki ichidagi subscriptions.csv ni yuboring.",
+  importInChannel: "📥 Import men bilan shaxsiy chatda ishlaydi. Kanalda YouTube kanallarni /add bilan qo'shing.",
   importPrivate: "🔒 Bu kanalning obunalari maxfiy. YouTube'da <b>Sozlamalar → Maxfiylik</b> bo'limida <b>Barcha obunalarimni maxfiy saqlash</b> ni o'chiring va /import ni qayta yuboring.",
   importNone: "Bu kanalda import qilinadigan ochiq obunalar yo'q.",
   importDone: (added, already) =>
     `✅ <b>${added}</b> ta kanal import qilindi${already ? ` (${already} tasi oldin ham bor edi)` : ""}. Ulardan xabarlar taxminan 15 daqiqa ichida kela boshlaydi. Ro'yxat: /list`,
   importLimited: (skipped) => `⚠️ Yana ${skipped} ta kanal ${MAX_CHANNELS_PER_USER} ta chegaraga sig'madi.`,
+
+  notTracked: (ref) => `🤔 <code>${ref}</code> ro'yxatingizda yo'q. Kanallaringiz: /list`,
+  adminsOnly: "Buni faqat kanal adminlari o'zgartira oladi.",
+  channelHelp: `🔔 <b>TubeBell bu kanalga ulandi</b>
+
+Siz qo'shgan YouTube kanallarning yangi videolarini shu yerga joylayman. Buyruqni kanalga yozing: u va mening javobim bir daqiqadan keyin o'chadi, obunachilar faqat videolarni ko'radi.
+
+<code>/add @CodemTube</code> — shu kanalning yangi videolarini bu yerga joylash
+<code>/list</code> — qaysi kanallardan joylayapman
+<code>/remove @CodemTube</code> — kanalni to'xtatish
+<code>/keywords</code>, <code>/settings</code> — filtrlar va Shorts`,
+  channelConnected: (title) => `✅ Endi <b>${title}</b> kanalida adminman.
+
+Yangi YouTube videolaringiz u yerga avtomatik chiqishi uchun kanalga shuni yozing:
+<code>/add @SizningYouTubeKanalingiz</code>
+
+Buyrug'ingiz va mening javobim bir daqiqadan keyin o'chiriladi, obunachilaringiz faqat videolarni ko'radi.`,
 };
 
 export const texts: Record<Lang, Texts> = { en, uz };
@@ -211,6 +257,7 @@ export const commands: Record<Lang, { command: string; description: string }[]> 
     { command: "add", description: "Track a YouTube channel" },
     { command: "import", description: "Import your YouTube subscriptions" },
     { command: "list", description: "Your channels" },
+    { command: "remove", description: "Stop tracking a channel" },
     { command: "keywords", description: "Only videos about certain topics" },
     { command: "settings", description: "Shorts and language" },
     { command: "help", description: "How it works" },
@@ -220,6 +267,7 @@ export const commands: Record<Lang, { command: string; description: string }[]> 
     { command: "add", description: "YouTube kanalni kuzatish" },
     { command: "import", description: "YouTube obunalarini import qilish" },
     { command: "list", description: "Kanallaringiz" },
+    { command: "remove", description: "Kanalni kuzatishni to'xtatish" },
     { command: "keywords", description: "Faqat kerakli mavzudagi videolar" },
     { command: "settings", description: "Shorts va til" },
     { command: "help", description: "Qanday ishlaydi" },

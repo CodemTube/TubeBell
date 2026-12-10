@@ -105,6 +105,8 @@ export class FakeNet {
   subscriptions = new Map<string, { status: number; body: unknown }>();
   /** Telegram responses by method, consumed in order; default is ok */
   tgReplies = new Map<string, Record<string, unknown>[]>();
+  /** Telegram file path -> bytes served at api.telegram.org/file/bot<token>/<path> */
+  files = new Map<string, Uint8Array>();
   requests = 0;
 
   handler = async (input: string | Request, init?: RequestInit): Promise<Response> => {
@@ -112,6 +114,10 @@ export class FakeNet {
     const url = new URL(typeof input === "string" ? input : input.url);
     const body = init?.body;
 
+    if (url.hostname === "api.telegram.org" && url.pathname.startsWith("/file/")) {
+      const file = this.files.get(url.pathname.split("/").slice(3).join("/"));
+      return file ? new Response(file) : new Response("not found", { status: 404 });
+    }
     if (url.hostname === "api.telegram.org") {
       const method = url.pathname.split("/").pop()!;
       this.tg.push({ method, body: JSON.parse(String(body)) });
@@ -209,6 +215,41 @@ export function setup(extraEnv: Partial<Env> = {}) {
     return res;
   }
 
+  async function sendUpdate(update: Record<string, unknown>) {
+    const res = await worker.fetch(
+      new Request(`${ORIGIN}/telegram`, {
+        method: "POST",
+        headers: { "X-Telegram-Bot-Api-Secret-Token": await webhookSecret(env) },
+        body: JSON.stringify({ update_id: ++updateId, ...update }),
+      }),
+      env,
+      ctx,
+    );
+    await settle();
+    return res;
+  }
+
+  /** A file sent to the bot; the fake Telegram serves `bytes` for it. */
+  async function sendDocument(fileName: string, bytes: Uint8Array, chatId = 1001, chatType = "private", caption?: string) {
+    const path = `documents/file_${updateId + 1}`;
+    net.files.set(path, bytes);
+    net.tgReplies.set("getFile", [{ ok: true, result: { file_id: "f1", file_path: path } }]);
+    return sendUpdate({
+      message: {
+        message_id: updateId + 1,
+        chat: { id: chatId, type: chatType },
+        from: { id: chatId, language_code: "en" },
+        document: { file_id: "f1", file_name: fileName, file_size: bytes.length },
+        ...(caption ? { caption } : {}),
+      },
+    });
+  }
+
+  /** An admin's post in a Telegram channel (no `from`). */
+  async function sendChannelPost(text: string, chatId = -1009999) {
+    return sendUpdate({ channel_post: { message_id: updateId + 1, chat: { id: chatId, type: "channel", title: "My Channel" }, text } });
+  }
+
   async function push(channelId: string, xml: string, sign = true) {
     const body = new TextEncoder().encode(xml);
     const headers: Record<string, string> = { "Content-Type": "application/atom+xml" };
@@ -223,5 +264,5 @@ export function setup(extraEnv: Partial<Env> = {}) {
     await settle();
   }
 
-  return { d1, net, env, ctx, sendText, sendCallback, push, cron };
+  return { d1, net, env, ctx, sendText, sendCallback, sendUpdate, sendDocument, sendChannelPost, push, cron };
 }

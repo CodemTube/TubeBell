@@ -5,13 +5,23 @@ export async function getUser(db: D1Database, chatId: number): Promise<User | nu
   return db.prepare("SELECT * FROM users WHERE chat_id = ?").bind(chatId).first<User>();
 }
 
-export async function ensureUser(db: D1Database, chatId: number, lang: Lang): Promise<User> {
+/** Create the chat on first contact. `chatType` is recorded when known (callbacks don't pass it). */
+export async function ensureUser(db: D1Database, chatId: number, lang: Lang, chatType?: string): Promise<User> {
   const res = await db
-    .prepare("INSERT OR IGNORE INTO users (chat_id, lang, include_shorts, created_at) VALUES (?, ?, 1, ?)")
-    .bind(chatId, lang, now())
+    .prepare("INSERT OR IGNORE INTO users (chat_id, lang, include_shorts, chat_type, created_at) VALUES (?, ?, 1, ?, ?)")
+    .bind(chatId, lang, chatType ?? "private", now())
     .run();
   if (res.meta.changes === 1) await incStat(db, "new_users");
+  else if (chatType) await db.prepare("UPDATE users SET chat_type = ? WHERE chat_id = ? AND chat_type != ?").bind(chatType, chatId, chatType).run();
   return (await getUser(db, chatId))!;
+}
+
+/** Delete a message later (setup chatter in a channel). */
+export async function scheduleDelete(db: D1Database, chatId: number, messageId: number, after: number) {
+  await db
+    .prepare("INSERT OR IGNORE INTO cleanup (chat_id, message_id, delete_at) VALUES (?, ?, ?)")
+    .bind(chatId, messageId, now() + after)
+    .run();
 }
 
 export async function setUserKeywords(db: D1Database, chatId: number, keywords: string) {
@@ -31,6 +41,7 @@ export async function deleteUser(db: D1Database, chatId: number) {
   await db.batch([
     db.prepare("DELETE FROM subscriptions WHERE chat_id = ?").bind(chatId),
     db.prepare("DELETE FROM outbox WHERE chat_id = ?").bind(chatId),
+    db.prepare("DELETE FROM cleanup WHERE chat_id = ?").bind(chatId),
     db.prepare("DELETE FROM users WHERE chat_id = ?").bind(chatId),
   ]);
 }

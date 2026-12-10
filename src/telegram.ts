@@ -53,6 +53,15 @@ export function editMessage(env: Env, net: Net, chatId: number, messageId: numbe
   });
 }
 
+/** Download a file a user sent (Bot API limit: 20 MB). Returns null when it can't be fetched. */
+export async function downloadFile(env: Env, net: Net, fileId: string): Promise<Uint8Array | null> {
+  const info = await tg<{ file_path?: string }>(env, net, "getFile", { file_id: fileId });
+  if (!info.ok || !info.result?.file_path) return null;
+  const res = await net.fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${info.result.file_path}`);
+  if (!res.ok) return null;
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 /** The chat is gone for good: the user blocked the bot, deleted the account or removed it from the group. */
 export function isGone(r: TgResult): boolean {
   if (r.error_code === 403) return true;
@@ -68,16 +77,27 @@ export interface TgUser {
 export interface TgChat {
   id: number;
   type: string;
+  title?: string;
+  username?: string;
+}
+export interface TgDocument {
+  file_id: string;
+  file_name?: string;
+  file_size?: number;
 }
 export interface TgMessage {
   message_id: number;
   chat: TgChat;
   from?: TgUser;
   text?: string;
+  caption?: string;
+  document?: TgDocument;
 }
 export interface TgUpdate {
   update_id: number;
   message?: TgMessage;
+  /** A post in a Telegram channel where the bot is an admin (channels have no `from`). */
+  channel_post?: TgMessage;
   callback_query?: { id: string; from: TgUser; message?: TgMessage; data?: string };
-  my_chat_member?: { chat: TgChat; new_chat_member: { status: string } };
+  my_chat_member?: { chat: TgChat; from?: TgUser; new_chat_member: { status: string } };
 }

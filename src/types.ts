@@ -14,6 +14,8 @@ export interface User {
   lang: Lang;
   include_shorts: number;
   keywords: string;
+  /** Telegram chat type: private, group, supergroup or channel. */
+  chat_type: string;
   created_at: number;
 }
 

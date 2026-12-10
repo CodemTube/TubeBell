@@ -22,7 +22,7 @@ async function setup(env: Env, request: Request): Promise<Response> {
   const webhook = await tg(env, net, "setWebhook", {
     url: `${origin}/telegram`,
     secret_token: await webhookSecret(env),
-    allowed_updates: ["message", "callback_query", "my_chat_member"],
+    allowed_updates: ["message", "channel_post", "callback_query", "my_chat_member"],
     max_connections: 20,
   });
   const cmdEn = await tg(env, net, "setMyCommands", { commands: commands.en });

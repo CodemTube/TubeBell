@@ -1,10 +1,11 @@
 /** Runs every minute: send queued alerts, keep push subscriptions alive, backup RSS check, cleanup. */
 import { monitor } from "./admin";
 import { drainOutbox, handleVideo } from "./alerts";
-import { POLL_INTERVAL, POLL_PER_RUN, RENEW_BEFORE, RENEW_PER_RUN, RESUBSCRIBE_COOLDOWN, VIDEO_RETENTION } from "./config";
+import { CLEANUP_PER_RUN, POLL_INTERVAL, POLL_PER_RUN, RENEW_BEFORE, RENEW_PER_RUN, RESUBSCRIBE_COOLDOWN, VIDEO_RETENTION } from "./config";
 import { getMeta, recordError, setMeta } from "./db";
 import type { Channel, Env } from "./types";
 import { BudgetError, now, type Net } from "./util";
+import { tg } from "./telegram";
 import { requestSubscription } from "./websub";
 import { fetchFeed } from "./youtube";
 
@@ -77,6 +78,19 @@ export async function pollFeeds(env: Env, net: Net, max = POLL_PER_RUN) {
   }
 }
 
+/** Delete setup chatter in Telegram channels once its minute is up. */
+export async function deleteDueMessages(env: Env, net: Net, max = CLEANUP_PER_RUN) {
+  const { results } = await env.DB.prepare("SELECT chat_id, message_id FROM cleanup WHERE delete_at <= ? ORDER BY delete_at LIMIT ?")
+    .bind(now(), max)
+    .all<{ chat_id: number; message_id: number }>();
+  for (const { chat_id, message_id } of results) {
+    if (net.left < 1) return;
+    // Already deleted by hand, or older than Telegram allows: either way there is nothing left to do.
+    await tg(env, net, "deleteMessage", { chat_id, message_id });
+    await env.DB.prepare("DELETE FROM cleanup WHERE chat_id = ? AND message_id = ?").bind(chat_id, message_id).run();
+  }
+}
+
 /** Once a day: forget old videos and orphaned alerts. */
 export async function dailyCleanup(env: Env) {
   const t0 = now();
@@ -101,6 +115,7 @@ export async function runCron(env: Env, net: Net) {
     ["renew", () => renewLeases(env, net)],
     ["cleanup", () => cleanupChannels(env, net)],
     ["poll", () => pollFeeds(env, net)],
+    ["tidy", () => deleteDueMessages(env, net)],
     ["outbox2", () => drainOutbox(env, net)],
     ["daily", () => dailyCleanup(env)],
     ["monitor", () => monitor(env, net)],

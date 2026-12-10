@@ -12,6 +12,11 @@ export const MAX_KEYWORDS = 10;
 /** Channel references accepted in one message. */
 export const MAX_REFS_PER_MESSAGE = 5;
 
+/** In a Telegram channel, the admin's command and the bot's reply are deleted after this long. */
+export const CHANNEL_CLEANUP_AFTER = 60;
+/** Messages deleted per cron run. */
+export const CLEANUP_PER_RUN = 10;
+
 /** Videos older than this are never announced (protects against re-pushed old videos). */
 export const MAX_VIDEO_AGE = 2 * 24 * 3600;
 

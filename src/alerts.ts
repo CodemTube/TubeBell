@@ -85,6 +85,7 @@ interface OutboxRow {
   is_short: number | null;
   channel_title: string;
   lang: Lang;
+  chat_type: string;
 }
 
 type SendOutcome = { kind: "sent" } | { kind: "gone" } | { kind: "retry"; after: number };
@@ -99,11 +100,11 @@ function classify(r: TgResult): SendOutcome {
  * Buttons under an alert. `state` lets callbacks redraw it: the reminder picker, or "muted" with an undo button.
  * Callback data stays well under Telegram's 64-byte limit.
  */
-export function alertMarkup(lang: Lang, videoId: string, short: boolean, state: "normal" | "picker" | "muted" | "reminder" = "normal"): Markup {
+export function alertMarkup(lang: Lang, videoId: string, short: boolean, state: "normal" | "picker" | "muted" | "links" = "normal"): Markup {
   const tx = t(lang);
   const url = videoUrl(videoId, short);
   const links = short ? [{ text: tx.watch, url }] : [{ text: tx.watch, url }, { text: tx.listen, url: listenUrl(videoId) }];
-  if (state === "reminder") return { inline_keyboard: [links] };
+  if (state === "links") return { inline_keyboard: [links] };
   if (state === "picker") {
     return {
       inline_keyboard: [
@@ -128,7 +129,9 @@ export function alertMarkup(lang: Lang, videoId: string, short: boolean, state: 
   };
 }
 
-export function alertContent(row: Pick<OutboxRow, "video_id" | "title" | "is_short" | "channel_title" | "lang"> & { kind?: OutboxRow["kind"] }) {
+export function alertContent(
+  row: Pick<OutboxRow, "video_id" | "title" | "is_short" | "channel_title" | "lang"> & { kind?: OutboxRow["kind"]; chat_type?: string },
+) {
   const tx = t(row.lang);
   const short = row.is_short === 1;
   const url = videoUrl(row.video_id, short);
@@ -137,7 +140,8 @@ export function alertContent(row: Pick<OutboxRow, "video_id" | "title" | "is_sho
   return {
     url,
     caption: `${head}\n\n<a href="${url}">${escapeHtml(row.title)}</a>`,
-    markup: alertMarkup(row.lang, row.video_id, short, row.kind === "reminder" ? "reminder" : "normal"),
+    // Reminders and posts in a Telegram channel (where any reader could press a button) only get links.
+    markup: alertMarkup(row.lang, row.video_id, short, row.kind === "reminder" || row.chat_type === "channel" ? "links" : "normal"),
   };
 }
 
@@ -164,7 +168,7 @@ async function sendAlert(env: Env, net: Net, row: OutboxRow): Promise<SendOutcom
 export async function drainOutbox(env: Env, net: Net, limit = OUTBOX_BATCH): Promise<number> {
   if (net.left < 2) return 0;
   const { results } = await env.DB.prepare(
-    `SELECT o.id, o.chat_id, o.attempts, o.kind, v.video_id, v.title, v.is_short, c.title AS channel_title, u.lang
+    `SELECT o.id, o.chat_id, o.attempts, o.kind, v.video_id, v.title, v.is_short, c.title AS channel_title, u.lang, u.chat_type
      FROM outbox o
      JOIN videos v ON v.video_id = o.video_id
      JOIN channels c ON c.channel_id = v.channel_id

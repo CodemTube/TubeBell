@@ -169,7 +169,7 @@ describe("import", () => {
 
     init({});
     await h.sendText("/import @me");
-    expect(lastText()).toContain("isn't available yet");
+    expect(lastText()).toContain("takeout.google.com"); // without an API key, Takeout is the way
   });
 
   it("videos published before the import are never announced", async () => {
